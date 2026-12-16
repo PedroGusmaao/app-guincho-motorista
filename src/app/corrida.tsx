@@ -8,12 +8,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function Corrida() {
   const router = useRouter();
-  const { cliente, veiculo, origem, destino, valor } = useLocalSearchParams();
+  const { cliente, veiculo, origem, destino, valor, latitude, longitude } = useLocalSearchParams();
+
+  // Coordenada REAL do cliente, gravada na chamada quando ele pediu o guincho
+  const latCliente = Number(latitude);
+  const lngCliente = Number(longitude);
+  const temCoordenadaCliente =
+    Number.isFinite(latCliente) && Number.isFinite(lngCliente) && latCliente !== 0 && lngCliente !== 0;
 
   const mapRef = useRef<MapView>(null);
   const [localizacao, setLocalizacao] = useState<{ latitude: number; longitude: number } | null>(null);
   const [localCliente, setLocalCliente] = useState<{ latitude: number; longitude: number } | null>(null);
   const [carregandoGps, setCarregandoGps] = useState(true);
+  const [rota, setRota] = useState<{ latitude: number; longitude: number }[]>([]);
 
   useEffect(() => {
     let inscricaoWatcher: Location.LocationSubscription | null = null;
@@ -33,14 +40,13 @@ export default function Corrida() {
         longitude: locInicial.coords.longitude,
       };
 
-      // 2. Simula o carro quebrado a cerca de 1km de distância do motorista
-      const clienteCoord = {
-        latitude: motoristaCoord.latitude + 0.007,
-        longitude: motoristaCoord.longitude + 0.005,
-      };
-
+      // 2. Carro quebrado na coordenada real do cliente (sem simulação).
+      // Se o cliente pediu sem GPS, o mapa mostra só o guincho e os botões
+      // de navegação usam o endereço de origem digitado.
       setLocalizacao(motoristaCoord);
-      setLocalCliente(clienteCoord);
+      setLocalCliente(
+        temCoordenadaCliente ? { latitude: latCliente, longitude: lngCliente } : null
+      );
       setCarregandoGps(false);
 
       // 3. Rastreamento contínuo: se o guincho se mexer, atualiza sem travar a tela
@@ -66,9 +72,36 @@ export default function Corrida() {
     };
   }, []);
 
-  const abrirNavegador = () => {
-    const enderecoFormatado = encodeURIComponent(origem as string);
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${enderecoFormatado}`);
+  // Navega pela coordenada real quando existe; senão, pelo endereço digitado
+  useEffect(() => {
+    if (!localizacao || !localCliente) return;
+    (async () => {
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${localizacao.longitude},${localizacao.latitude};${localCliente.longitude},${localCliente.latitude}?overview=full&geometries=geojson`;
+        const resp = await fetch(url);
+        const dados = await resp.json();
+        const coords = dados.routes[0].geometry.coordinates.map(
+          ([lng, lat]: number[]) => ({ latitude: lat, longitude: lng })
+        );
+        setRota(coords);
+      } catch (e) { /* sem rota: fica a linha reta */ }
+    })();
+  }, [localizacao, localCliente]);
+
+  const abrirGoogleMaps = () => {
+    const destinoBusca = temCoordenadaCliente
+      ? `${latCliente},${lngCliente}`
+      : encodeURIComponent(origem as string);
+    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${destinoBusca}`);
+  };
+
+  const abrirWaze = () => {
+    if (temCoordenadaCliente) {
+      Linking.openURL(`https://waze.com/ul?ll=${latCliente},${lngCliente}&navigate=yes`);
+    } else {
+      const enderecoFormatado = encodeURIComponent(origem as string);
+      Linking.openURL(`https://waze.com/ul?q=${enderecoFormatado}&navigate=yes`);
+    }
   };
 
   return (
@@ -81,7 +114,7 @@ export default function Corrida() {
             <ActivityIndicator size="large" color="#00E676" />
             <Text style={styles.loadingText}>Conectando ao satélite GPS...</Text>
           </View>
-        ) : localizacao && localCliente ? (
+        ) : localizacao ? (
           <MapView
             ref={mapRef}
             style={styles.mapa}
@@ -90,6 +123,14 @@ export default function Corrida() {
               longitude: localizacao.longitude,
               latitudeDelta: 0.03,
               longitudeDelta: 0.03,
+            }}
+            onMapReady={() => {
+              if (localCliente) {
+                mapRef.current?.fitToCoordinates([localizacao, localCliente], {
+                  edgePadding: { top: 60, right: 60, bottom: 60, left: 60 },
+                  animated: true,
+                });
+              }
             }}
           >
             {/* 1. Marcador do Reboque */}
@@ -100,20 +141,24 @@ export default function Corrida() {
               pinColor="blue"
             />
 
-            {/* 2. Marcador do Carro Quebrado */}
-            <Marker
-              coordinate={localCliente}
-              title={`Carro de ${cliente}`}
-              description={veiculo as string}
-              pinColor="red"
-            />
+            {/* 2. Marcador do Carro Quebrado (coordenada real do cliente) */}
+            {localCliente && (
+              <Marker
+                coordinate={localCliente}
+                title={`Carro de ${cliente}`}
+                description={veiculo as string}
+                pinColor="red"
+              />
+            )}
 
             {/* 3. Traçado NATIVO conectando os dois pontos */}
-            <Polyline
-              coordinates={[localizacao, localCliente]}
-              strokeColor="#00E676"
-              strokeWidth={4}
-            />
+            {localCliente && (
+              <Polyline
+                coordinates={rota.length ? rota : [localizacao, localCliente]}
+                strokeColor="#00E676"
+                strokeWidth={4}
+              />
+            )}
           </MapView>
         ) : (
           <View style={styles.loadingContainer}>
@@ -131,9 +176,15 @@ export default function Corrida() {
         <Text style={styles.clienteNome}>{cliente}</Text>
         <Text style={styles.veiculoDescricao}>{veiculo}</Text>
 
-        <TouchableOpacity style={styles.botaoGPS} onPress={abrirNavegador}>
-          <Text style={styles.textoBotaoGPS}>Abrir no Google Maps / Waze</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <TouchableOpacity style={[styles.botaoGPS, { flex: 1 }]} onPress={abrirGoogleMaps}>
+            <Text style={styles.textoBotaoGPS}>Google Maps</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={[styles.botaoGPS, { flex: 1, backgroundColor: '#33CCFF' }]} onPress={abrirWaze}>
+            <Text style={[styles.textoBotaoGPS, { color: '#121212' }]}>Waze</Text>
+          </TouchableOpacity>
+        </View>
 
         <View style={styles.divisor} />
 
@@ -143,8 +194,8 @@ export default function Corrida() {
         <Text style={styles.label}>Destino Final:</Text>
         <Text style={styles.enderecoTexto}>{destino}</Text>
 
-        <TouchableOpacity 
-          style={styles.botaoFinalizar} 
+        <TouchableOpacity
+          style={styles.botaoFinalizar}
           onPress={() => {
             alert('Reboque finalizado com sucesso!');
             router.back();

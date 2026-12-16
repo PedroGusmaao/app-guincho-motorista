@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pedir Guincho</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, sans-serif;
+    }
+
+    body {
+      background: #1E1E1E;
+      color: #FFF;
+      margin: 0;
+      padding: 20px;
+    }
+
+    .card {
+      max-width: 440px;
+      margin: 0 auto;
+      background: #2A2A2A;
+      border-radius: 14px;
+      padding: 24px;
+    }
+
+    h1 {
+      font-size: 22px;
+      margin: 0 0 4px;
+    }
+
+    p.sub {
+      color: #AAA;
+      margin: 0 0 20px;
+      font-size: 14px;
+    }
+
+    label {
+      display: block;
+      font-size: 12px;
+      text-transform: uppercase;
+      color: #888;
+      margin: 14px 0 6px;
+    }
+
+    input {
+      width: 100%;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid #3E3E3E;
+      background: #1E1E1E;
+      color: #FFF;
+      font-size: 15px;
+    }
+
+    button {
+      width: 100%;
+      margin-top: 22px;
+      padding: 15px;
+      border: 0;
+      border-radius: 8px;
+      background: #00E676;
+      color: #121212;
+      font-weight: bold;
+      font-size: 16px;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: .5;
+    }
+
+    #status {
+      margin-top: 16px;
+      font-size: 14px;
+      text-align: center;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="card">
+    <h1>🚛 GuinchoJá</h1>
+    <p class="sub">Preencha e um motorista perto de você aceita na hora.</p>
+    <label>Seu nome</label>
+    <input id="cliente" placeholder="Ex.: Maria Silva">
+    <label>Veículo e problema</label>
+    <input id="veiculo" placeholder="Ex.: Onix (não liga)">
+    <label>Onde o carro está (origem)</label>
+    <input id="origem" placeholder="Ex.: Av. João César de Oliveira, 1000 - Contagem">
+    <label>Endereço da oficina / destino</label>
+    <input id="destino" placeholder="Ex.: Oficina Central, Rua X, 123 - Contagem">
+    <button id="btn" onclick="pedir()">Chamar guincho</button>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://jjkgobgwcleudzezjbei.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Impqa2dvYmd3Y2xldWR6ZXpqYmVpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyODQ4NTIsImV4cCI6MjExMjg2MDg1Mn0.vdM0HT6GAZS0MrCFAP_sytFvA60_xHsnn-9ypiFfGJ4';
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const VALOR_BASE = 120;
+    const VALOR_POR_KM = 6;
+    const FATOR_RUA = 1.3;
+
+    function distanciaKm(lat1, lng1, lat2, lng2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLng = (lng2 - lng1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+        Math.sin(dLng / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    async function geocodificar(endereco) {
+      const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=' +
+        encodeURIComponent(endereco);
+      const resp = await fetch(url);
+      const dados = await resp.json();
+      if (!dados.length) return null;
+      return { latitude: Number(dados[0].lat), longitude: Number(dados[0].lon) };
+    }
+
+    async function pedir() {
+      const btn = document.getElementById('btn');
+      const status = document.getElementById('status');
+      const cliente = document.getElementById('cliente').value.trim();
+      const veiculo = document.getElementById('veiculo').value.trim();
+      const origem = document.getElementById('origem').value.trim();
+      const destino = document.getElementById('destino').value.trim();
+      if (!cliente || !origem) {
+        status.textContent = 'Preencha pelo menos nome e origem.';
+        return;
+      }
+      btn.disabled = true;
+      status.textContent = 'Pegando sua localização...';
+      let latitude = null, longitude = null;
+      try {
+        const pos = await new Promise((res, rej) =>
+          navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000 }));
+        latitude = pos.coords.latitude;
+        longitude = pos.coords.longitude;
+      } catch (e) { }
+      let valor = VALOR_BASE;
+      let distancia_km = null;
+      if (latitude !== null && destino && /\d/.test(destino)) {
+        status.textContent = 'Calculando distância até o destino...';
+        try {
+          const destinoCoord = await geocodificar(destino);
+          if (destinoCoord) {
+            distancia_km = Math.round(
+              distanciaKm(latitude, longitude, destinoCoord.latitude, destinoCoord.longitude) * FATOR_RUA * 10
+            ) / 10;
+            valor = Math.round(VALOR_BASE + distancia_km * VALOR_POR_KM);
+            if (distancia_km > 100) { distancia_km = null; valor = VALOR_BASE; }
+          }
+        } catch (e) { }
+      }
+      status.textContent = distancia_km
+        ? 'Distância estimada: ' + distancia_km + ' km · Valor estimado: R$ ' + valor + '. Chamando guincho...'
+        : 'Chamando guincho...';
+      const { data, error } = await db
+        .from('chamadas')
+        .insert({ cliente, veiculo, origem, destino, latitude, longitude, distancia_km, valor, status: 'aguardando' })
+        .select()
+        .single();
+      if (error) {
+        status.textContent = 'Erro ao chamar: ' + error.message;
+        btn.disabled = false;
+        return;
+      }
+      mostrarTela('⏳', 'Pedido enviado!', 'Aguardando um motorista aceitar...');
+      acompanhar(data.id);
+    }
+
+    function mostrarTela(icone, titulo, texto) {
+      document.querySelector('.card').innerHTML =
+        '<div style="text-align:center;padding:40px 10px">' +
+        '<div style="font-size:72px">' + icone + '</div>' +
+        '<h1 style="font-size:28px;margin:16px 0 8px">' + titulo + '</h1>' +
+        '<p style="color:#AAA;font-size:16px">' + texto + '</p></div>';
+    }
+
+    function acompanhar(id) {
+      const timer = setInterval(async () => {
+        const { data } = await db
+          .from('chamadas')
+          .select('status')
+          .eq('id', id)
+          .single();
+        if (data && data.status === 'aceita') {
+          clearInterval(timer);
+          mostrarTela('🎉', 'Motorista a caminho!', 'Um motorista aceitou seu pedido e já está indo até você.');
+        }
+      }, 3000);
+    }
+  </script>
+</body>
+
+</html>

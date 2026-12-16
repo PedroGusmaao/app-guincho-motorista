@@ -11,54 +11,57 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-const DADOS_INICIAIS = [
-  {
-    id: '1',
-    cliente: 'Carlos Eduardo',
-    veiculo: 'Sedan (Pneu Furado)',
-    distancia: '1.8 km',
-    origem: 'Av. Paulista, 1000',
-    destino: 'Oficina Central Auto',
-    valor: 150.00,
-  },
-  {
-    id: '2',
-    cliente: 'Mariana Souza',
-    veiculo: 'SUV (Pane Elétrica)',
-    distancia: '4.2 km',
-    origem: 'Rua Augusta, 800',
-    destino: 'Concessionária Zona Sul',
-    valor: 220.00,
-  },
-];
+import { supabase } from '../supabase';
 
 export default function Home() {
   const router = useRouter();
-  const [chamados, setChamados] = useState(DADOS_INICIAIS);
+  const [chamados, setChamados] = useState<any[]>([]);
 
-  // SIMULADOR: Dispara um chamado surpresa após 7 segundos com vibração
+  async function carregarChamadas() {
+    const { data, error } = await supabase
+      .from('chamadas')
+      .select('*')
+      .eq('status', 'aguardando')
+      .order('created_at', { ascending: false });
+    if (!error && data) setChamados(data);
+  }
+
+  // Busca as chamadas reais e escuta novas em tempo real
   useEffect(() => {
-    const timer = setTimeout(() => {
-      // Vibração dupla estilo notificação de aplicativo de corrida
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-      const novoChamado = {
-        id: String(Date.now()),
-        cliente: 'Felipe Alcantara (NOVO)',
-        veiculo: 'Caminhonete 4x4 (Sem bateria)',
-        distancia: '0.9 km',
-        origem: 'Av. Brigadeiro Faria Lima, 2200',
-        destino: 'Auto Elétrica Rápida',
-        valor: 280.00,
-      };
-
-      setChamados((prev) => [novoChamado, ...prev]);
-    }, 7000);
-
-    return () => clearTimeout(timer);
+    carregarChamadas();
+    const canal = supabase
+      .channel('chamadas-novas')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chamadas' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          }
+          carregarChamadas();
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(canal);
+    };
   }, []);
 
-  const handleAceitar = (item: any) => {
+  const handleAceitar = async (item: any) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data, error } = await supabase
+      .from('chamadas')
+      .update({ status: 'aceita', motorista_id: user?.id })
+      .eq('id', item.id)
+      .eq('status', 'aguardando')
+      .select();
+
+    if (error || !data?.length) {
+      alert('Essa chamada já foi aceita por outro motorista.');
+      carregarChamadas();
+      return;
+    }
+
     router.push({
       pathname: '/corrida',
       params: {
@@ -67,13 +70,15 @@ export default function Home() {
         origem: item.origem,
         destino: item.destino,
         valor: String(item.valor),
+        latitude: String(item.latitude ?? ''),
+        longitude: String(item.longitude ?? ''),
       },
     });
   };
 
   const handleRecusar = (id: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setChamados((prev) => prev.filter(item => item.id !== id));
+    setChamados((prev) => prev.filter((item) => item.id !== id));
   };
 
   const renderItem = ({ item }: { item: any }) => (
@@ -83,26 +88,31 @@ export default function Home() {
         <Text style={styles.valor}>R$ {Number(item.valor).toFixed(2)}</Text>
       </View>
 
-      <Text style={styles.distancia}>📍 {item.distancia} de você</Text>
-      
+      <Text style={styles.distancia}>
+        📍 {item.distancia_km ? `${String(item.distancia_km).replace('.', ',')} km de você` : 'Distância a calcular'}
+      </Text>
+
       <View style={styles.rotaContainer}>
+        <Text style={styles.label}>Cliente:</Text>
+        <Text style={styles.textoRota}>{item.cliente}</Text>
+
         <Text style={styles.label}>Origem:</Text>
         <Text style={styles.textoRota}>{item.origem}</Text>
-        
+
         <Text style={styles.label}>Destino:</Text>
         <Text style={styles.textoRota}>{item.destino}</Text>
       </View>
 
       <View style={styles.botoesContainer}>
-        <TouchableOpacity 
-          style={[styles.botao, styles.botaoRecusar]} 
+        <TouchableOpacity
+          style={[styles.botao, styles.botaoRecusar]}
           onPress={() => handleRecusar(item.id)}
         >
           <Text style={styles.textoBotaoRecusar}>Recusar</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity 
-          style={[styles.botao, styles.botaoAceitar]} 
+        <TouchableOpacity
+          style={[styles.botao, styles.botaoAceitar]}
           onPress={() => handleAceitar(item)}
         >
           <Text style={styles.textoBotaoAceitar}>Aceitar</Text>
@@ -114,9 +124,9 @@ export default function Home() {
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="light" />
-      
+
       <View style={styles.topBar}>
-        <Text style={styles.tituloApp}>Central de Reboques</Text>
+        <Text style={styles.tituloApp}>GuinchoJá</Text>
         <Text style={styles.statusMotorista}>● Disponível</Text>
       </View>
 
