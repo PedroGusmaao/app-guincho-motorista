@@ -234,6 +234,7 @@ export default function Home() {
     router.push({
       pathname: '/corrida',
       params: {
+        id: item.id,
         cliente: item.cliente,
         veiculo: item.veiculo,
         origem: item.origem,

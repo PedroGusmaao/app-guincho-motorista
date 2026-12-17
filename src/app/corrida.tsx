@@ -5,10 +5,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { supabase } from '../supabase';
 
 export default function Corrida() {
   const router = useRouter();
-  const { cliente, veiculo, origem, destino, valor, latitude, longitude } = useLocalSearchParams();
+  const { id, cliente, veiculo, origem, destino, valor, latitude, longitude } = useLocalSearchParams();
 
   // Coordenada REAL do cliente, gravada na chamada quando ele pediu o guincho
   const latCliente = Number(latitude);
@@ -104,6 +105,33 @@ export default function Corrida() {
     }
   };
 
+  const finalizarReboque = async () => {
+    if (!id) {
+      alert('Não encontrei o código desta chamada.');
+      return;
+    }
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    const { data, error } = await supabase
+      .from('chamadas')
+      .update({ status: 'concluida' })
+      .eq('id', String(id))
+      .eq('motorista_id', user?.id)
+      .eq('status', 'aceita')
+      .select();
+
+    if (error || !data?.length) {
+      alert('Não consegui finalizar o reboque. Tente novamente.');
+      return;
+    }
+
+    alert('Reboque finalizado com sucesso!');
+    router.back();
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="light" />
@@ -196,10 +224,7 @@ export default function Corrida() {
 
         <TouchableOpacity
           style={styles.botaoFinalizar}
-          onPress={() => {
-            alert('Reboque finalizado com sucesso!');
-            router.back();
-          }}
+          onPress={finalizarReboque}
         >
           <Text style={styles.textoFinalizar}>FINALIZAR REBOQUE</Text>
         </TouchableOpacity>
