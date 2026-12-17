@@ -5,6 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Pedir Guincho</title>
+  <link rel="icon" type="image/png" href="logo.png">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     * {
@@ -164,9 +165,16 @@
         ? 'Distância estimada: ' + distancia_km + ' km · Valor estimado: R$ ' + valor + '. Chamando guincho...'
         : 'Chamando guincho...';
       const { data, error } = await db
-        .from('chamadas')
-        .insert({ cliente, veiculo, origem, destino, latitude, longitude, distancia_km, valor, status: 'aguardando' })
-        .select()
+        .rpc('criar_chamada', {
+          p_cliente: cliente,
+          p_veiculo: veiculo,
+          p_origem: origem,
+          p_destino: destino,
+          p_latitude: latitude,
+          p_longitude: longitude,
+          p_distancia_km: distancia_km,
+          p_valor: valor,
+        })
         .single();
       if (error) {
         status.textContent = 'Erro ao chamar: ' + error.message;
@@ -174,7 +182,7 @@
         return;
       }
       mostrarTela('⏳', 'Pedido enviado!', 'Aguardando um motorista aceitar...');
-      acompanhar(data.id);
+      acompanhar(data.id, data.codigo_acompanhamento);
     }
 
     function mostrarTela(icone, titulo, texto) {
@@ -185,14 +193,11 @@
         '<p style="color:#AAA;font-size:16px">' + texto + '</p></div>';
     }
 
-    function acompanhar(id) {
+    function acompanhar(id, codigo) {
       const timer = setInterval(async () => {
-        const { data } = await db
-          .from('chamadas')
-          .select('status')
-          .eq('id', id)
-          .single();
-        if (data && data.status === 'aceita') {
+        const { data: statusAtual } = await db
+          .rpc('status_chamada', { p_id: id, p_codigo: codigo });
+        if (statusAtual === 'aceita') {
           clearInterval(timer);
           mostrarTela('🎉', 'Motorista a caminho!', 'Um motorista aceitou seu pedido e já está indo até você.');
         }
